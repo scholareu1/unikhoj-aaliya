@@ -1,9 +1,31 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import {defineConfig} from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '');
+  if (mode === 'production') {
+    const supabaseUrl = env.VITE_SUPABASE_URL?.trim() || '';
+    const supabaseKey = env.VITE_SUPABASE_ANON_KEY?.trim() || '';
+    const missingVariables = [
+      !supabaseUrl ? 'VITE_SUPABASE_URL' : '',
+      !supabaseKey || supabaseKey.startsWith('sb_secret_') ? 'VITE_SUPABASE_ANON_KEY' : ''
+    ].filter(Boolean);
+    const hasValidSupabaseUrl = /^https:\/\/[^/]+/i.test(supabaseUrl);
+
+    if (missingVariables.length > 0 || !hasValidSupabaseUrl) {
+      const invalidUrl = !hasValidSupabaseUrl && !missingVariables.includes('VITE_SUPABASE_URL');
+      const requiredVariables = [
+        ...missingVariables,
+        ...(invalidUrl ? ['VITE_SUPABASE_URL must be a valid HTTPS URL'] : [])
+      ];
+      throw new Error(
+        `[build] Configure valid Supabase browser settings before deploying: ${requiredVariables.join(', ')}. Never use a service-role or secret key in VITE_ variables.`
+      );
+    }
+  }
+
   return {
     plugins: [react(), tailwindcss()],
     resolve: {
