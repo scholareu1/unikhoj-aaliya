@@ -218,6 +218,14 @@ export function filterPublishedRecords<T extends { publishStatus?: 'published' |
   );
 }
 
+export function filterOutSeedUniversities(
+  universities: University[],
+  seedUniversities: University[]
+): University[] {
+  const seedIds = new Set(seedUniversities.map((university) => university.id));
+  return universities.filter((university) => !seedIds.has(university.id));
+}
+
 /**
  * Reconciles saved catalog records with initial seed records while respecting
  * explicitly deleted record IDs and preserving all Admin Featured/Draft/Edited fields.

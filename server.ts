@@ -304,10 +304,9 @@ const LIVE_SUPABASE_URL = SUPABASE_SERVER_CONFIG.url;
 const LIVE_SUPABASE_SERVICE_ROLE_KEY = SUPABASE_SERVER_CONFIG.serviceRoleKey;
 const LIVE_SUPABASE_KEY = SUPABASE_SERVER_CONFIG.key;
 
-const SUPABASE_UNIVERSITY_COLUMNS_LEGACY =
-  'id,name,location,country,ranking,tuition_fee,scholarship_info,courses,highlights,logo_url';
 const SUPABASE_UNIVERSITY_COLUMNS =
   'id,name,location,country,country_code,country_name,ranking,ranking_type,ranking_value,currency,yearly_fee_min,yearly_fee_max,yearly_fee_display,tuition_fee,scholarship_info,courses,highlights,logo_url,status,is_featured';
+const SUPABASE_UNIVERSITY_PAGE_SIZE = 500;
 
 let cachedSupabaseUniversities: any[] | null = null;
 let cachedHydratedCatalog: University[] | null = null;
@@ -343,48 +342,43 @@ async function triggerSupabaseUniversitiesFetch(): Promise<any[]> {
     throw new Error('Supabase server environment variables are not configured.');
   }
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), 30000);
 
   inflightSupabaseFetchPromise = (async () => {
     try {
-      let endpoint = `${LIVE_SUPABASE_URL.replace(/\/$/, '')}/rest/v1/universities?select=${SUPABASE_UNIVERSITY_COLUMNS}`;
-      let response = await fetch(endpoint, {
-        method: 'GET',
-        signal: controller.signal,
-        headers: buildSupabaseRestHeaders(LIVE_SUPABASE_KEY, {
-          Range: '0-1999',
-          Accept: 'application/json',
-          'User-Agent': 'UniKhoj-Backend/2027'
-        })
-      });
-
-      // Fallback cleanly to legacy column set if SQL migration hasn't been executed yet
-      if (response.status === 400) {
-        endpoint = `${LIVE_SUPABASE_URL.replace(/\/$/, '')}/rest/v1/universities?select=${SUPABASE_UNIVERSITY_COLUMNS_LEGACY}`;
-        response = await fetch(endpoint, {
+      const rows: any[] = [];
+      for (let offset = 0; ; offset += SUPABASE_UNIVERSITY_PAGE_SIZE) {
+        const endpoint =
+          `${LIVE_SUPABASE_URL.replace(/\/$/, '')}/rest/v1/universities` +
+          `?select=${SUPABASE_UNIVERSITY_COLUMNS}&order=id.asc`;
+        const response = await fetch(endpoint, {
           method: 'GET',
           signal: controller.signal,
           headers: buildSupabaseRestHeaders(LIVE_SUPABASE_KEY, {
-            Range: '0-1999',
+            'Range-Unit': 'items',
+            Range: `${offset}-${offset + SUPABASE_UNIVERSITY_PAGE_SIZE - 1}`,
             Accept: 'application/json',
             'User-Agent': 'UniKhoj-Backend/2027'
           })
         });
+
+        if (!response.ok) {
+          const errText = await response.text().catch(() => '');
+          throw new Error(`Supabase REST status ${response.status}: ${errText}`);
+        }
+
+        const page = await response.json();
+        if (!Array.isArray(page)) {
+          throw new Error(`Supabase returned an invalid university page at offset ${offset}.`);
+        }
+        rows.push(...page);
+        if (page.length < SUPABASE_UNIVERSITY_PAGE_SIZE) break;
       }
 
-      if (!response.ok) {
-        const errText = await response.text().catch(() => '');
-        throw new Error(`Supabase REST status ${response.status}: ${errText}`);
-      }
-
-      const rows = await response.json();
-      if (Array.isArray(rows) && rows.length > 0) {
-        cachedSupabaseUniversities = rows;
-        cachedHydratedCatalog = null; // Invalidate hydrated catalog so it rebuilds once on next read
-        cachedSupabaseUniversitiesTime = Date.now();
-        return rows;
-      }
-      return cachedSupabaseUniversities || [];
+      cachedSupabaseUniversities = rows;
+      cachedHydratedCatalog = null;
+      cachedSupabaseUniversitiesTime = Date.now();
+      return rows;
     } finally {
       clearTimeout(timeout);
       inflightSupabaseFetchPromise = null;
@@ -395,7 +389,10 @@ async function triggerSupabaseUniversitiesFetch(): Promise<any[]> {
 }
 
 async function getHydratedUniversityCatalog(): Promise<University[]> {
-  const rawRows = await fetchAllUniversitiesFromSupabaseRest().catch(() => cachedSupabaseUniversities || []);
+  const rawRows = await fetchAllUniversitiesFromSupabaseRest();
+  if (rawRows.length === 0) {
+    throw new Error('Supabase returned an empty university catalog.');
+  }
   const db = getDb();
   const deletedIds: string[] = db?.cmsState?.deletedUniversityIds || [];
   const savedUnis: University[] = Array.isArray(db?.cmsState?.universities) ? db.cmsState.universities : [];
@@ -406,6 +403,14 @@ async function getHydratedUniversityCatalog(): Promise<University[]> {
   const hasOverrides = Object.keys(overrides).length > 0;
 
   const combinedSeed = [...INITIAL_UNIVERSITIES, ...INTERNATIONAL_UNIVERSITIES];
+  const liveIds = new Set(rawRows.map((row) => String(row.id || '')).filter(Boolean));
+  const liveCanonicalNames = new Set(
+    rawRows.map((row) => getCanonicalUniversityInstitutionKey(String(row.name || ''), row.shortName))
+  );
+  const liveSeeds = combinedSeed.filter((university) => {
+    const canonicalName = getCanonicalUniversityInstitutionKey(university.name, university.shortName);
+    return liveIds.has(university.id) || (canonicalName !== '' && liveCanonicalNames.has(canonicalName));
+  });
   const customFeatured: University[] =
     savedUnis.length > 0
       ? reconcileInitialCatalogWithDeletions(
@@ -416,10 +421,10 @@ async function getHydratedUniversityCatalog(): Promise<University[]> {
               Boolean(u.updatedBy) ||
               normalizePublishStatus(u.publishStatus) !== 'published'
           ),
-          combinedSeed,
+          liveSeeds,
           deletedIds
         )
-      : combinedSeed;
+      : liveSeeds;
 
   if (
     cachedHydratedCatalog &&
@@ -512,16 +517,9 @@ app.get('/api/supabase/universities', async (req, res) => {
   try {
     const rows = await fetchAllUniversitiesFromSupabaseRest();
     let mergedList: any[] = rows;
-    if (targetCountry && targetCountry !== 'IN') {
-      const dbIntl = rows.filter(
-        (r: any) => normalizeCountryCode(r?.country_code || r?.country_name || r?.country) === targetCountry
-      );
-      const seedIntl = INTERNATIONAL_UNIVERSITIES.filter((u) => u.countryCode === targetCountry);
-      const seenIds = new Set(dbIntl.map((r: any) => String(r?.id || '')));
-      mergedList = [...dbIntl, ...seedIntl.filter((u) => !seenIds.has(u.id))];
-    } else if (targetCountry === 'IN') {
+    if (targetCountry) {
       mergedList = rows.filter(
-        (r: any) => normalizeCountryCode(r?.country_code || r?.country_name || r?.country) === 'IN'
+        (r: any) => normalizeCountryCode(r?.country_code || r?.country_name || r?.country) === targetCountry
       );
     }
 
@@ -543,21 +541,9 @@ app.get('/api/supabase/universities', async (req, res) => {
   } catch (err: any) {
     const correlationId = createErrorCorrelationId();
     console.warn(`[${correlationId}] [/api/supabase/universities] Error:`, err?.message || err);
-    const fallbackRows = cachedSupabaseUniversities || [];
-    const fallbackList =
-      targetCountry && targetCountry !== 'IN'
-        ? INTERNATIONAL_UNIVERSITIES.filter((u) => u.countryCode === targetCountry)
-        : targetCountry === 'IN'
-        ? fallbackRows.filter(
-            (r: any) => normalizeCountryCode(r?.country_code || r?.country_name || r?.country) === 'IN'
-          )
-        : [...fallbackRows, ...INTERNATIONAL_UNIVERSITIES];
-    res.status(200).json({
-      success: fallbackList.length > 0,
-      count: fallbackList.length,
-      country_code: targetCountry || 'ALL',
-      universities: fallbackList,
-      error: fallbackList.length > 0 ? undefined : 'Unable to reach university directory service.',
+    res.status(502).json({
+      success: false,
+      error: 'Unable to load the live university catalog.',
       correlationId
     });
   }
@@ -615,14 +601,12 @@ app.get('/api/universities/paginated', async (req, res) => {
       ...result
     });
   } catch (err: any) {
-    console.warn('[/api/universities/paginated] Fallback:', err?.message);
-    const fallbackResult = paginateAndFilterUniversities(INITIAL_UNIVERSITIES, {
-      page: Number(req.query.page) || 1,
-      limit: Math.min(20, Math.max(10, Number(req.query.limit) || 15))
-    });
-    return res.json({
-      success: true,
-      ...fallbackResult
+    const correlationId = createErrorCorrelationId();
+    console.error(`[${correlationId}] [/api/universities/paginated] Catalog query failed:`, err?.message || err);
+    return res.status(502).json({
+      success: false,
+      error: 'Unable to load the live university catalog.',
+      correlationId
     });
   }
 });

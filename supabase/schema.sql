@@ -32,6 +32,16 @@ CREATE TABLE IF NOT EXISTS public.students_profile (
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+ALTER TABLE public.students_profile
+    ADD COLUMN IF NOT EXISTS full_name TEXT;
+
+UPDATE public.students_profile
+SET full_name = COALESCE(NULLIF(TRIM(full_name), ''), NULLIF(SPLIT_PART(email, '@', 1), ''), 'Student')
+WHERE full_name IS NULL OR TRIM(full_name) = '';
+
+ALTER TABLE public.students_profile
+    ALTER COLUMN full_name SET NOT NULL;
+
 ALTER TABLE public.students_profile ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Students can view own profile" ON public.students_profile;
@@ -167,20 +177,24 @@ CREATE TABLE IF NOT EXISTS public.online_admission_applications (
 ALTER TABLE public.online_admission_applications ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Public can insert online admission applications" ON public.online_admission_applications;
+DROP POLICY IF EXISTS "online_admissions_insert_public_scoped" ON public.online_admission_applications;
 CREATE POLICY "online_admissions_insert_public_scoped"
     ON public.online_admission_applications FOR INSERT
     WITH CHECK (user_id IS NULL OR user_id = auth.uid() OR public.is_admin_or_service_role());
 
 DROP POLICY IF EXISTS "Public can read online admission applications" ON public.online_admission_applications;
+DROP POLICY IF EXISTS "online_admissions_select_own_or_admin" ON public.online_admission_applications;
 CREATE POLICY "online_admissions_select_own_or_admin"
     ON public.online_admission_applications FOR SELECT
     USING (public.is_admin_or_service_role() OR (auth.uid() IS NOT NULL AND user_id = auth.uid()));
 
 DROP POLICY IF EXISTS "Staff can update or delete online admission applications" ON public.online_admission_applications;
+DROP POLICY IF EXISTS "online_admissions_update_admin_only" ON public.online_admission_applications;
 CREATE POLICY "online_admissions_update_admin_only"
     ON public.online_admission_applications FOR UPDATE
     USING (public.is_admin_or_service_role())
     WITH CHECK (public.is_admin_or_service_role());
+DROP POLICY IF EXISTS "online_admissions_delete_admin_only" ON public.online_admission_applications;
 CREATE POLICY "online_admissions_delete_admin_only"
     ON public.online_admission_applications FOR DELETE
     USING (public.is_admin_or_service_role());
@@ -208,20 +222,24 @@ CREATE TABLE IF NOT EXISTS public.admission_inquiries (
 ALTER TABLE public.admission_inquiries ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Public can insert admission inquiries" ON public.admission_inquiries;
+DROP POLICY IF EXISTS "admission_inquiries_insert_public_scoped" ON public.admission_inquiries;
 CREATE POLICY "admission_inquiries_insert_public_scoped"
     ON public.admission_inquiries FOR INSERT
     WITH CHECK (user_id IS NULL OR user_id = auth.uid() OR public.is_admin_or_service_role());
 
 DROP POLICY IF EXISTS "Public read or staff manage inquiries" ON public.admission_inquiries;
+DROP POLICY IF EXISTS "admission_inquiries_select_own_or_admin" ON public.admission_inquiries;
 CREATE POLICY "admission_inquiries_select_own_or_admin"
     ON public.admission_inquiries FOR SELECT
     USING (public.is_admin_or_service_role() OR (auth.uid() IS NOT NULL AND user_id = auth.uid()));
 
 DROP POLICY IF EXISTS "Staff can update or delete inquiries" ON public.admission_inquiries;
+DROP POLICY IF EXISTS "admission_inquiries_update_admin_only" ON public.admission_inquiries;
 CREATE POLICY "admission_inquiries_update_admin_only"
     ON public.admission_inquiries FOR UPDATE
     USING (public.is_admin_or_service_role())
     WITH CHECK (public.is_admin_or_service_role());
+DROP POLICY IF EXISTS "admission_inquiries_delete_admin_only" ON public.admission_inquiries;
 CREATE POLICY "admission_inquiries_delete_admin_only"
     ON public.admission_inquiries FOR DELETE
     USING (public.is_admin_or_service_role());
@@ -247,11 +265,13 @@ CREATE TABLE IF NOT EXISTS public.student_connect_requests (
 ALTER TABLE public.student_connect_requests ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Public can insert student connect requests" ON public.student_connect_requests;
+DROP POLICY IF EXISTS "student_connect_insert_public_scoped" ON public.student_connect_requests;
 CREATE POLICY "student_connect_insert_public_scoped"
     ON public.student_connect_requests FOR INSERT
     WITH CHECK (user_id IS NULL OR user_id = auth.uid() OR public.is_admin_or_service_role());
 
 DROP POLICY IF EXISTS "Public can read student connect requests" ON public.student_connect_requests;
+DROP POLICY IF EXISTS "student_connect_select_own_or_admin" ON public.student_connect_requests;
 CREATE POLICY "student_connect_select_own_or_admin"
     ON public.student_connect_requests FOR SELECT
     USING (public.is_admin_or_service_role() OR (auth.uid() IS NOT NULL AND user_id = auth.uid()));
@@ -299,15 +319,19 @@ CREATE POLICY "Public read access for community_questions"
     ON public.community_questions FOR SELECT
     USING (true);
 
+DROP POLICY IF EXISTS "community_questions_insert_authenticated" ON public.community_questions;
+
 CREATE POLICY "community_questions_insert_authenticated"
     ON public.community_questions FOR INSERT
     WITH CHECK (auth.uid() IS NOT NULL AND (user_id IS NULL OR user_id = auth.uid()));
 
 DROP POLICY IF EXISTS "Public insert/update for community_questions" ON public.community_questions;
+DROP POLICY IF EXISTS "community_questions_update_own_or_admin" ON public.community_questions;
 CREATE POLICY "community_questions_update_own_or_admin"
     ON public.community_questions FOR UPDATE
     USING (public.is_admin_or_service_role() OR (auth.uid() IS NOT NULL AND user_id = auth.uid()))
     WITH CHECK (public.is_admin_or_service_role() OR (auth.uid() IS NOT NULL AND user_id = auth.uid()));
+DROP POLICY IF EXISTS "community_questions_delete_admin_only" ON public.community_questions;
 CREATE POLICY "community_questions_delete_admin_only"
     ON public.community_questions FOR DELETE
     USING (public.is_admin_or_service_role());
@@ -334,11 +358,13 @@ CREATE TABLE IF NOT EXISTS public.unimatch_submissions (
 ALTER TABLE public.unimatch_submissions ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Public can insert unimatch submissions" ON public.unimatch_submissions;
+DROP POLICY IF EXISTS "unimatch_insert_public_scoped" ON public.unimatch_submissions;
 CREATE POLICY "unimatch_insert_public_scoped"
     ON public.unimatch_submissions FOR INSERT
     WITH CHECK (user_id IS NULL OR user_id = auth.uid() OR public.is_admin_or_service_role());
 
 DROP POLICY IF EXISTS "Public and staff can view unimatch submissions" ON public.unimatch_submissions;
+DROP POLICY IF EXISTS "unimatch_select_own_or_admin" ON public.unimatch_submissions;
 CREATE POLICY "unimatch_select_own_or_admin"
     ON public.unimatch_submissions FOR SELECT
     USING (public.is_admin_or_service_role() OR (auth.uid() IS NOT NULL AND user_id = auth.uid()));
@@ -359,11 +385,13 @@ CREATE TABLE IF NOT EXISTS public.scholarship_leads (
 ALTER TABLE public.scholarship_leads ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Public can insert scholarship leads" ON public.scholarship_leads;
+DROP POLICY IF EXISTS "scholarship_leads_insert_public_scoped" ON public.scholarship_leads;
 CREATE POLICY "scholarship_leads_insert_public_scoped"
     ON public.scholarship_leads FOR INSERT
     WITH CHECK (user_id IS NULL OR user_id = auth.uid() OR public.is_admin_or_service_role());
 
 DROP POLICY IF EXISTS "Public can view scholarship leads" ON public.scholarship_leads;
+DROP POLICY IF EXISTS "scholarship_leads_select_own_or_admin" ON public.scholarship_leads;
 CREATE POLICY "scholarship_leads_select_own_or_admin"
     ON public.scholarship_leads FOR SELECT
     USING (public.is_admin_or_service_role() OR (auth.uid() IS NOT NULL AND user_id = auth.uid()));
@@ -380,11 +408,13 @@ CREATE TABLE IF NOT EXISTS public.feature_logs (
 ALTER TABLE public.feature_logs ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Public can insert feature logs" ON public.feature_logs;
+DROP POLICY IF EXISTS "feature_logs_insert_public_scoped" ON public.feature_logs;
 CREATE POLICY "feature_logs_insert_public_scoped"
     ON public.feature_logs FOR INSERT
     WITH CHECK (user_id IS NULL OR user_id = auth.uid() OR public.is_admin_or_service_role());
 
 DROP POLICY IF EXISTS "Public and staff can view feature logs" ON public.feature_logs;
+DROP POLICY IF EXISTS "feature_logs_select_admin_only" ON public.feature_logs;
 CREATE POLICY "feature_logs_select_admin_only"
     ON public.feature_logs FOR SELECT
     USING (public.is_admin_or_service_role());
@@ -411,16 +441,194 @@ CREATE TABLE IF NOT EXISTS public.universities (
     tu_equivalence_recognized BOOLEAN DEFAULT TRUE,
     nepal_student_association BOOLEAN DEFAULT TRUE,
     is_verified BOOLEAN DEFAULT TRUE,
+    country_code TEXT NOT NULL DEFAULT 'IN',
+    country_name TEXT NOT NULL DEFAULT 'India',
+    ranking_type TEXT DEFAULT 'NIRF',
+    ranking_value TEXT,
+    currency TEXT DEFAULT 'INR',
+    yearly_fee_min NUMERIC,
+    yearly_fee_max NUMERIC,
+    yearly_fee_display TEXT,
+    status TEXT NOT NULL DEFAULT 'published',
+    is_featured BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+ALTER TABLE public.universities
+    ADD COLUMN IF NOT EXISTS state TEXT,
+    ADD COLUMN IF NOT EXISTS country TEXT DEFAULT 'India',
+    ADD COLUMN IF NOT EXISTS ranking TEXT,
+    ADD COLUMN IF NOT EXISTS tuition_fee TEXT,
+    ADD COLUMN IF NOT EXISTS scholarship_info TEXT,
+    ADD COLUMN IF NOT EXISTS website TEXT,
+    ADD COLUMN IF NOT EXISTS logo_url TEXT,
+    ADD COLUMN IF NOT EXISTS courses JSONB DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS highlights JSONB DEFAULT '[]'::jsonb,
+    ADD COLUMN IF NOT EXISTS fee_structure JSONB DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS rankings JSONB DEFAULT '{}'::jsonb,
+    ADD COLUMN IF NOT EXISTS accredition TEXT DEFAULT 'NAAC A+',
+    ADD COLUMN IF NOT EXISTS tu_equivalence_recognized BOOLEAN DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS nepal_student_association BOOLEAN DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS is_verified BOOLEAN DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS country_code TEXT DEFAULT 'IN',
+    ADD COLUMN IF NOT EXISTS country_name TEXT DEFAULT 'India',
+    ADD COLUMN IF NOT EXISTS ranking_type TEXT DEFAULT 'NIRF',
+    ADD COLUMN IF NOT EXISTS ranking_value TEXT,
+    ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'INR',
+    ADD COLUMN IF NOT EXISTS yearly_fee_min NUMERIC,
+    ADD COLUMN IF NOT EXISTS yearly_fee_max NUMERIC,
+    ADD COLUMN IF NOT EXISTS yearly_fee_display TEXT,
+    ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'published',
+    ADD COLUMN IF NOT EXISTS is_featured BOOLEAN DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW(),
+    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+
+DO $$
+DECLARE
+    column_name TEXT;
+    column_type TEXT;
+BEGIN
+    FOREACH column_name IN ARRAY ARRAY['courses', 'highlights', 'fee_structure', 'rankings'] LOOP
+        SELECT udt_name INTO column_type
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'universities'
+          AND information_schema.columns.column_name = column_name;
+        IF column_type <> 'jsonb' THEN
+            EXECUTE format(
+                'ALTER TABLE public.universities ALTER COLUMN %I TYPE JSONB USING TO_JSONB(%I)',
+                column_name,
+                column_name
+            );
+        END IF;
+    END LOOP;
+END $$;
+
+UPDATE public.universities
+SET
+    country_code = CASE UPPER(TRIM(COALESCE(NULLIF(TRIM(country), ''), NULLIF(TRIM(country_name), ''), 'India')))
+        WHEN 'INDIA' THEN 'IN'
+        WHEN 'AUSTRALIA' THEN 'AU'
+        WHEN 'CANADA' THEN 'CA'
+        WHEN 'CHINA' THEN 'CN'
+        WHEN 'CYPRUS' THEN 'CY'
+        WHEN 'DENMARK' THEN 'DK'
+        WHEN 'FINLAND' THEN 'FI'
+        WHEN 'FRANCE' THEN 'FR'
+        WHEN 'GERMANY' THEN 'DE'
+        WHEN 'HUNGARY' THEN 'HU'
+        WHEN 'IRELAND' THEN 'IE'
+        WHEN 'ITALY' THEN 'IT'
+        WHEN 'JAPAN' THEN 'JP'
+        WHEN 'MALAYSIA' THEN 'MY'
+        WHEN 'MALTA' THEN 'MT'
+        WHEN 'NETHERLANDS' THEN 'NL'
+        WHEN 'NEW ZEALAND' THEN 'NZ'
+        WHEN 'NORWAY' THEN 'NO'
+        WHEN 'POLAND' THEN 'PL'
+        WHEN 'SINGAPORE' THEN 'SG'
+        WHEN 'SOUTH KOREA' THEN 'KR'
+        WHEN 'KOREA' THEN 'KR'
+        WHEN 'SPAIN' THEN 'ES'
+        WHEN 'SWEDEN' THEN 'SE'
+        WHEN 'SWITZERLAND' THEN 'CH'
+        WHEN 'UNITED ARAB EMIRATES' THEN 'AE'
+        WHEN 'UAE' THEN 'AE'
+        WHEN 'UNITED KINGDOM' THEN 'GB'
+        WHEN 'UK' THEN 'GB'
+        WHEN 'UNITED STATES' THEN 'US'
+        WHEN 'USA' THEN 'US'
+        ELSE COALESCE(NULLIF(UPPER(TRIM(country_code)), ''), 'IN')
+    END,
+    country_name = COALESCE(NULLIF(TRIM(country_name), ''), NULLIF(TRIM(country), ''), 'India'),
+    status = COALESCE(NULLIF(TRIM(status), ''), 'published'),
+    is_featured = COALESCE(is_featured, FALSE);
+
+ALTER TABLE public.universities
+    ALTER COLUMN country_code SET NOT NULL,
+    ALTER COLUMN country_name SET NOT NULL,
+    ALTER COLUMN status SET NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS universities_country_identity_unique_idx
+    ON public.universities (
+        country_code,
+        (LOWER(REGEXP_REPLACE(TRIM(name), '[^a-z0-9]+', '', 'g'))),
+        (LOWER(REGEXP_REPLACE(TRIM(location), '[^a-z0-9]+', '', 'g')))
+    );
+
+CREATE UNIQUE INDEX IF NOT EXISTS universities_global_country_name_unique_idx
+    ON public.universities (country_code, (LOWER(REGEXP_REPLACE(TRIM(name), '[^a-z0-9]+', '', 'g'))))
+    WHERE country_code <> 'IN';
+
 ALTER TABLE public.universities ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Public read access for universities" ON public.universities;
-CREATE POLICY "Public read access for universities" 
+DROP POLICY IF EXISTS "Public read published universities" ON public.universities;
+CREATE POLICY "Public read published universities"
     ON public.universities FOR SELECT 
-    USING (true);
+    USING (status = 'published');
+
+DROP POLICY IF EXISTS "Admin full write universities" ON public.universities;
+CREATE POLICY "Admin full write universities"
+    ON public.universities FOR ALL
+    USING (public.is_admin_or_service_role())
+    WITH CHECK (public.is_admin_or_service_role());
+
+CREATE TABLE IF NOT EXISTS public.countries (
+    code TEXT PRIMARY KEY,
+    slug TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    full_name TEXT NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'USD',
+    ranking_type TEXT NOT NULL DEFAULT 'QS',
+    intake_text TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active'
+        CHECK (status IN ('active', 'coming_soon', 'hidden')),
+    display_order INTEGER NOT NULL DEFAULT 0,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.countries
+    ADD COLUMN IF NOT EXISTS code TEXT,
+    ADD COLUMN IF NOT EXISTS slug TEXT,
+    ADD COLUMN IF NOT EXISTS name TEXT,
+    ADD COLUMN IF NOT EXISTS full_name TEXT,
+    ADD COLUMN IF NOT EXISTS currency TEXT DEFAULT 'USD',
+    ADD COLUMN IF NOT EXISTS ranking_type TEXT DEFAULT 'QS',
+    ADD COLUMN IF NOT EXISTS intake_text TEXT DEFAULT '',
+    ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'active',
+    ADD COLUMN IF NOT EXISTS display_order INTEGER DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
+
+UPDATE public.countries
+SET
+    full_name = COALESCE(NULLIF(TRIM(full_name), ''), NULLIF(TRIM(name), ''), code),
+    slug = COALESCE(
+        NULLIF(TRIM(slug), ''),
+        LOWER(TRIM(BOTH '-' FROM REGEXP_REPLACE(COALESCE(name, code), '[^a-zA-Z0-9]+', '-', 'g')))
+            || '-' || LOWER(code)
+    )
+WHERE full_name IS NULL OR TRIM(full_name) = ''
+   OR slug IS NULL OR TRIM(slug) = '';
+
+ALTER TABLE public.countries
+    ALTER COLUMN full_name SET NOT NULL,
+    ALTER COLUMN slug SET NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS countries_code_unique_idx
+    ON public.countries (code);
+
+ALTER TABLE public.countries ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Public read active countries" ON public.countries;
+DROP POLICY IF EXISTS "Admin full write countries" ON public.countries;
+CREATE POLICY "Public read active countries"
+    ON public.countries FOR SELECT
+    USING (status = 'active');
+CREATE POLICY "Admin full write countries"
+    ON public.countries FOR ALL
+    USING (public.is_admin_or_service_role())
+    WITH CHECK (public.is_admin_or_service_role());
 
 CREATE TABLE IF NOT EXISTS public.scholarships (
     id TEXT PRIMARY KEY,
@@ -470,6 +678,8 @@ END $$;
 -- ==============================================================================
 CREATE INDEX IF NOT EXISTS idx_universities_name ON public.universities (name);
 CREATE INDEX IF NOT EXISTS idx_universities_country_state ON public.universities (country, state);
+CREATE INDEX IF NOT EXISTS idx_universities_country_code ON public.universities (country_code);
+CREATE INDEX IF NOT EXISTS idx_universities_country_status ON public.universities (country_code, status);
 CREATE INDEX IF NOT EXISTS idx_universities_ranking ON public.universities (ranking);
 CREATE INDEX IF NOT EXISTS idx_universities_courses_gin ON public.universities USING GIN (courses);
 CREATE INDEX IF NOT EXISTS idx_scholarships_active_deadline ON public.scholarships (is_active, deadline);

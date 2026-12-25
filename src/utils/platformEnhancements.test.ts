@@ -6,6 +6,7 @@ import {
   filterGlobalScholarships,
   computeApplicationTrackerProgress,
   filterPublishedRecords,
+  filterOutSeedUniversities,
   reconcileInitialCatalogWithDeletions,
   hydrateSupabaseUniversityRow,
   mergeFeaturedWithSupabaseUniversities
@@ -211,5 +212,21 @@ describe('Online Admission Tracking Progress Logic', () => {
       assert.equal(u.admissionDeadlines.deadlineDate, '');
     }
   });
+});
+
+test('removes bundled seed universities after live catalog sync fails', () => {
+  const seedUniversity = INITIAL_UNIVERSITIES[0];
+  const customUniversity = {
+    ...INITIAL_UNIVERSITIES[1],
+    id: 'custom-university',
+    name: 'Custom University'
+  };
+
+  const remaining = filterOutSeedUniversities(
+    [seedUniversity, customUniversity],
+    [seedUniversity, INITIAL_UNIVERSITIES[1]]
+  );
+
+  assert.deepEqual(remaining.map((university) => university.id), ['custom-university']);
 });
 

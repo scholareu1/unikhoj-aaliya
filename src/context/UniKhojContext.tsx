@@ -74,6 +74,7 @@ import {
 } from '../utils/unimatchPersistence.ts';
 import {
   filterPublishedRecords,
+  filterOutSeedUniversities,
   getCanonicalUniversityInstitutionKey,
   normalizePublishStatus,
   reconcileInitialCatalogWithDeletions,
@@ -1492,17 +1493,35 @@ export const UniKhojProvider: React.FC<{ children: React.ReactNode }> = ({ child
       .then((hydratedCatalog) => {
         if (!isMounted || !Array.isArray(hydratedCatalog) || hydratedCatalog.length === 0) return;
         setAllUniversities((prev) => {
+          const liveIds = new Set(hydratedCatalog.map((university) => university.id));
+          const liveNames = new Set(hydratedCatalog.map((university) => normalizeUniOverrideKey(university.name)));
+          const liveCanonicalNames = new Set(
+            hydratedCatalog.map((university) =>
+              getCanonicalUniversityInstitutionKey(university.name, university.shortName)
+            )
+          );
+          const isPresentInLiveCatalog = (university: University) => {
+            const canonicalName = getCanonicalUniversityInstitutionKey(university.name, university.shortName);
+            return (
+              liveIds.has(university.id) ||
+              liveNames.has(normalizeUniOverrideKey(university.name)) ||
+              (canonicalName !== '' && liveCanonicalNames.has(canonicalName))
+            );
+          };
+          const seedIds = new Set(COMBINED_SEED_UNIVERSITIES.map((university) => university.id));
+          const liveSeedUniversities = COMBINED_SEED_UNIVERSITIES.filter(isPresentInLiveCatalog);
           const customFeatured = prev.filter(
             (u) =>
               (u.dataSource !== 'Supabase Live Directory (2027)' ||
                 Boolean(u.isFeatured) ||
                 Boolean(u.updatedBy) ||
                 normalizePublishStatus(u.publishStatus) !== 'published') &&
-              !deletedUniversityIds.includes(u.id)
+              !deletedUniversityIds.includes(u.id) &&
+              (!seedIds.has(u.id) || isPresentInLiveCatalog(u))
           );
           const baseFeatured = reconcileInitialCatalogWithDeletions(
             customFeatured,
-            COMBINED_SEED_UNIVERSITIES,
+            liveSeedUniversities,
             deletedUniversityIds
           );
           const seenIds = new Set(baseFeatured.map((u) => u.id));
@@ -1535,7 +1554,17 @@ export const UniKhojProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
       })
       .catch((err) => {
-        console.warn('[UniKhojContext] Live Supabase universities fetch warning:', err);
+        console.error('[UniKhojContext] Live Supabase university catalog sync failed:', err);
+        if (isMounted) {
+          hasFetchedSupabaseRef.current = false;
+          setAllUniversities((prev) => {
+            const liveOrCustomCatalog = sortUniversitiesByNirfRanking(
+              filterOutSeedUniversities(prev, COMBINED_SEED_UNIVERSITIES)
+            );
+            memoryMergedCatalog = liveOrCustomCatalog;
+            return liveOrCustomCatalog;
+          });
+        }
       });
     return () => {
       isMounted = false;

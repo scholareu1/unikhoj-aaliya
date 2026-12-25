@@ -7,6 +7,20 @@
 -- ==============================================================================
 
 -- 1. Optional owner columns for strict auth.uid() row scoping (nullable for public forms)
+ALTER TABLE IF EXISTS public.students_profile
+  ADD COLUMN IF NOT EXISTS full_name TEXT;
+
+DO $$
+BEGIN
+  IF to_regclass('public.students_profile') IS NOT NULL THEN
+    UPDATE public.students_profile
+    SET full_name = COALESCE(NULLIF(TRIM(full_name), ''), NULLIF(SPLIT_PART(email, '@', 1), ''), 'Student')
+    WHERE full_name IS NULL OR TRIM(full_name) = '';
+
+    ALTER TABLE public.students_profile ALTER COLUMN full_name SET NOT NULL;
+  END IF;
+END $$;
+
 ALTER TABLE IF EXISTS public.online_admission_applications
   ADD COLUMN IF NOT EXISTS user_id UUID REFERENCES auth.users(id) ON DELETE SET NULL;
 
@@ -144,9 +158,12 @@ BEGIN
 END $$;
 
 -- 5. Strict replacement policies: students_profile
+DROP POLICY IF EXISTS "students_profile_select_own_or_admin" ON public.students_profile;
 CREATE POLICY "students_profile_select_own_or_admin"
   ON public.students_profile FOR SELECT
   USING (auth.uid() = id OR public.is_admin_or_service_role());
+
+DROP POLICY IF EXISTS "students_profile_insert_own" ON public.students_profile;
 
 CREATE POLICY "students_profile_insert_own"
   ON public.students_profile FOR INSERT
@@ -156,16 +173,21 @@ CREATE POLICY "students_profile_insert_own"
     AND COALESCE(is_verified, FALSE) = FALSE
   );
 
+DROP POLICY IF EXISTS "students_profile_update_own_or_admin" ON public.students_profile;
+
 CREATE POLICY "students_profile_update_own_or_admin"
   ON public.students_profile FOR UPDATE
   USING (auth.uid() = id OR public.is_admin_or_service_role())
   WITH CHECK (auth.uid() = id OR public.is_admin_or_service_role());
+
+DROP POLICY IF EXISTS "students_profile_delete_admin_only" ON public.students_profile;
 
 CREATE POLICY "students_profile_delete_admin_only"
   ON public.students_profile FOR DELETE
   USING (public.is_admin_or_service_role());
 
 -- 6. Strict replacement policies: online_admission_applications (100% auth.uid()-bound tracking records)
+DROP POLICY IF EXISTS "online_admissions_insert_own_or_admin" ON public.online_admission_applications;
 CREATE POLICY "online_admissions_insert_own_or_admin"
   ON public.online_admission_applications FOR INSERT
   WITH CHECK (
@@ -173,12 +195,16 @@ CREATE POLICY "online_admissions_insert_own_or_admin"
     OR (auth.uid() IS NOT NULL AND user_id = auth.uid())
   );
 
+DROP POLICY IF EXISTS "online_admissions_select_own_or_admin" ON public.online_admission_applications;
+
 CREATE POLICY "online_admissions_select_own_or_admin"
   ON public.online_admission_applications FOR SELECT
   USING (
     public.is_admin_or_service_role()
     OR (auth.uid() IS NOT NULL AND user_id = auth.uid())
   );
+
+DROP POLICY IF EXISTS "online_admissions_update_own_or_admin" ON public.online_admission_applications;
 
 CREATE POLICY "online_admissions_update_own_or_admin"
   ON public.online_admission_applications FOR UPDATE
@@ -191,6 +217,8 @@ CREATE POLICY "online_admissions_update_own_or_admin"
     OR (auth.uid() IS NOT NULL AND user_id = auth.uid())
   );
 
+DROP POLICY IF EXISTS "online_admissions_delete_own_or_admin" ON public.online_admission_applications;
+
 CREATE POLICY "online_admissions_delete_own_or_admin"
   ON public.online_admission_applications FOR DELETE
   USING (
@@ -199,9 +227,12 @@ CREATE POLICY "online_admissions_delete_own_or_admin"
   );
 
 -- 7. Strict replacement policies: admission_inquiries
+DROP POLICY IF EXISTS "admission_inquiries_insert_public_scoped" ON public.admission_inquiries;
 CREATE POLICY "admission_inquiries_insert_public_scoped"
   ON public.admission_inquiries FOR INSERT
   WITH CHECK (user_id IS NULL OR user_id = auth.uid() OR public.is_admin_or_service_role());
+
+DROP POLICY IF EXISTS "admission_inquiries_select_own_or_admin" ON public.admission_inquiries;
 
 CREATE POLICY "admission_inquiries_select_own_or_admin"
   ON public.admission_inquiries FOR SELECT
@@ -210,19 +241,26 @@ CREATE POLICY "admission_inquiries_select_own_or_admin"
     OR (auth.uid() IS NOT NULL AND user_id = auth.uid())
   );
 
+DROP POLICY IF EXISTS "admission_inquiries_update_admin_only" ON public.admission_inquiries;
+
 CREATE POLICY "admission_inquiries_update_admin_only"
   ON public.admission_inquiries FOR UPDATE
   USING (public.is_admin_or_service_role())
   WITH CHECK (public.is_admin_or_service_role());
+
+DROP POLICY IF EXISTS "admission_inquiries_delete_admin_only" ON public.admission_inquiries;
 
 CREATE POLICY "admission_inquiries_delete_admin_only"
   ON public.admission_inquiries FOR DELETE
   USING (public.is_admin_or_service_role());
 
 -- 8. Strict replacement policies: student_connect_requests
+DROP POLICY IF EXISTS "student_connect_insert_public_scoped" ON public.student_connect_requests;
 CREATE POLICY "student_connect_insert_public_scoped"
   ON public.student_connect_requests FOR INSERT
   WITH CHECK (user_id IS NULL OR user_id = auth.uid() OR public.is_admin_or_service_role());
+
+DROP POLICY IF EXISTS "student_connect_select_own_or_admin" ON public.student_connect_requests;
 
 CREATE POLICY "student_connect_select_own_or_admin"
   ON public.student_connect_requests FOR SELECT
@@ -231,19 +269,26 @@ CREATE POLICY "student_connect_select_own_or_admin"
     OR (auth.uid() IS NOT NULL AND user_id = auth.uid())
   );
 
+DROP POLICY IF EXISTS "student_connect_manage_admin_only" ON public.student_connect_requests;
+
 CREATE POLICY "student_connect_manage_admin_only"
   ON public.student_connect_requests FOR UPDATE
   USING (public.is_admin_or_service_role())
   WITH CHECK (public.is_admin_or_service_role());
+
+DROP POLICY IF EXISTS "student_connect_delete_admin_only" ON public.student_connect_requests;
 
 CREATE POLICY "student_connect_delete_admin_only"
   ON public.student_connect_requests FOR DELETE
   USING (public.is_admin_or_service_role());
 
 -- 9. Strict replacement policies: unimatch_submissions
+DROP POLICY IF EXISTS "unimatch_insert_public_scoped" ON public.unimatch_submissions;
 CREATE POLICY "unimatch_insert_public_scoped"
   ON public.unimatch_submissions FOR INSERT
   WITH CHECK (user_id IS NULL OR user_id = auth.uid() OR public.is_admin_or_service_role());
+
+DROP POLICY IF EXISTS "unimatch_select_own_or_admin" ON public.unimatch_submissions;
 
 CREATE POLICY "unimatch_select_own_or_admin"
   ON public.unimatch_submissions FOR SELECT
@@ -252,19 +297,26 @@ CREATE POLICY "unimatch_select_own_or_admin"
     OR (auth.uid() IS NOT NULL AND user_id = auth.uid())
   );
 
+DROP POLICY IF EXISTS "unimatch_update_admin_only" ON public.unimatch_submissions;
+
 CREATE POLICY "unimatch_update_admin_only"
   ON public.unimatch_submissions FOR UPDATE
   USING (public.is_admin_or_service_role())
   WITH CHECK (public.is_admin_or_service_role());
+
+DROP POLICY IF EXISTS "unimatch_delete_admin_only" ON public.unimatch_submissions;
 
 CREATE POLICY "unimatch_delete_admin_only"
   ON public.unimatch_submissions FOR DELETE
   USING (public.is_admin_or_service_role());
 
 -- 10. Strict replacement policies: scholarship_leads
+DROP POLICY IF EXISTS "scholarship_leads_insert_public_scoped" ON public.scholarship_leads;
 CREATE POLICY "scholarship_leads_insert_public_scoped"
   ON public.scholarship_leads FOR INSERT
   WITH CHECK (user_id IS NULL OR user_id = auth.uid() OR public.is_admin_or_service_role());
+
+DROP POLICY IF EXISTS "scholarship_leads_select_own_or_admin" ON public.scholarship_leads;
 
 CREATE POLICY "scholarship_leads_select_own_or_admin"
   ON public.scholarship_leads FOR SELECT
@@ -273,41 +325,57 @@ CREATE POLICY "scholarship_leads_select_own_or_admin"
     OR (auth.uid() IS NOT NULL AND user_id = auth.uid())
   );
 
+DROP POLICY IF EXISTS "scholarship_leads_update_admin_only" ON public.scholarship_leads;
+
 CREATE POLICY "scholarship_leads_update_admin_only"
   ON public.scholarship_leads FOR UPDATE
   USING (public.is_admin_or_service_role())
   WITH CHECK (public.is_admin_or_service_role());
+
+DROP POLICY IF EXISTS "scholarship_leads_delete_admin_only" ON public.scholarship_leads;
 
 CREATE POLICY "scholarship_leads_delete_admin_only"
   ON public.scholarship_leads FOR DELETE
   USING (public.is_admin_or_service_role());
 
 -- 11. Strict replacement policies: feature_logs (insert allowed; reads/admin ops locked)
+DROP POLICY IF EXISTS "feature_logs_insert_public_scoped" ON public.feature_logs;
 CREATE POLICY "feature_logs_insert_public_scoped"
   ON public.feature_logs FOR INSERT
   WITH CHECK (user_id IS NULL OR user_id = auth.uid() OR public.is_admin_or_service_role());
 
+DROP POLICY IF EXISTS "feature_logs_select_admin_only" ON public.feature_logs;
+
 CREATE POLICY "feature_logs_select_admin_only"
   ON public.feature_logs FOR SELECT
   USING (public.is_admin_or_service_role());
+
+DROP POLICY IF EXISTS "feature_logs_delete_admin_only" ON public.feature_logs;
 
 CREATE POLICY "feature_logs_delete_admin_only"
   ON public.feature_logs FOR DELETE
   USING (public.is_admin_or_service_role());
 
 -- 12. Strict replacement policies: community_questions (public read; authenticated owner/admin writes)
+DROP POLICY IF EXISTS "community_questions_select_public" ON public.community_questions;
 CREATE POLICY "community_questions_select_public"
   ON public.community_questions FOR SELECT
   USING (true);
+
+DROP POLICY IF EXISTS "community_questions_insert_authenticated" ON public.community_questions;
 
 CREATE POLICY "community_questions_insert_authenticated"
   ON public.community_questions FOR INSERT
   WITH CHECK (auth.uid() IS NOT NULL AND (user_id IS NULL OR user_id = auth.uid()));
 
+DROP POLICY IF EXISTS "community_questions_update_own_or_admin" ON public.community_questions;
+
 CREATE POLICY "community_questions_update_own_or_admin"
   ON public.community_questions FOR UPDATE
   USING (public.is_admin_or_service_role() OR (auth.uid() IS NOT NULL AND user_id = auth.uid()))
   WITH CHECK (public.is_admin_or_service_role() OR (auth.uid() IS NOT NULL AND user_id = auth.uid()));
+
+DROP POLICY IF EXISTS "community_questions_delete_admin_only" ON public.community_questions;
 
 CREATE POLICY "community_questions_delete_admin_only"
   ON public.community_questions FOR DELETE
@@ -351,6 +419,8 @@ CREATE POLICY "student_docs_select_own_or_admin"
     )
   );
 
+DROP POLICY IF EXISTS "student_docs_insert_own" ON storage.objects;
+
 CREATE POLICY "student_docs_insert_own"
   ON storage.objects FOR INSERT
   WITH CHECK (
@@ -358,6 +428,8 @@ CREATE POLICY "student_docs_insert_own"
     AND auth.uid() IS NOT NULL
     AND (storage.foldername(name))[1] = auth.uid()::text
   );
+
+DROP POLICY IF EXISTS "student_docs_update_own" ON storage.objects;
 
 CREATE POLICY "student_docs_update_own"
   ON storage.objects FOR UPDATE
@@ -375,6 +447,8 @@ CREATE POLICY "student_docs_update_own"
       OR (auth.uid() IS NOT NULL AND (storage.foldername(name))[1] = auth.uid()::text)
     )
   );
+
+DROP POLICY IF EXISTS "student_docs_delete_own_or_admin" ON storage.objects;
 
 CREATE POLICY "student_docs_delete_own_or_admin"
   ON storage.objects FOR DELETE

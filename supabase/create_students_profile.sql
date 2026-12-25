@@ -27,6 +27,16 @@ CREATE TABLE IF NOT EXISTS public.students_profile (
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+ALTER TABLE public.students_profile
+    ADD COLUMN IF NOT EXISTS full_name TEXT;
+
+UPDATE public.students_profile
+SET full_name = COALESCE(NULLIF(TRIM(full_name), ''), NULLIF(SPLIT_PART(email, '@', 1), ''), 'Student')
+WHERE full_name IS NULL OR TRIM(full_name) = '';
+
+ALTER TABLE public.students_profile
+    ALTER COLUMN full_name SET NOT NULL;
+
 ALTER TABLE public.students_profile ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Students can view own profile" ON public.students_profile;

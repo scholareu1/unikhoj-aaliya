@@ -1,6 +1,10 @@
 import { supabase, getSupabase, isSupabaseConfigured, SUPABASE_URL, SUPABASE_KEY, CUSTOM_SMTP_SENDER } from './supabaseClient.ts';
 import type { UserAccount, University, Scholarship, AdmissionInquiry, SeniorMentor, QuestionAnswer, ApplicationStage } from '../types/index.ts';
-import { mergeFeaturedWithSupabaseUniversities, type SupabaseRawUniversityRow } from '../utils/platformEnhancements.ts';
+import {
+  getCanonicalUniversityInstitutionKey,
+  mergeFeaturedWithSupabaseUniversities,
+  type SupabaseRawUniversityRow
+} from '../utils/platformEnhancements.ts';
 import {
   clearApiCache,
   fetchWithCacheAndDedup,
@@ -2343,9 +2347,64 @@ export const featureLogService = {
 // ==============================================================================
 // 5. UNIVERSITY & SCHOLARSHIP CATALOG SERVICE (`universities`, `scholarships`)
 // ==============================================================================
-const SUPABASE_RAW_SESSION_KEY = 'unikhoj_supabase_raw_universities_v2';
+const SUPABASE_RAW_SESSION_KEY = 'unikhoj_supabase_raw_universities_v3';
 let memoryCachedRawRows: SupabaseRawUniversityRow[] | null = null;
 let inflightRawRowsPromise: Promise<SupabaseRawUniversityRow[]> | null = null;
+const SUPABASE_UNIVERSITY_PAGE_SIZE = 500;
+const SUPABASE_UNIVERSITY_COLUMNS =
+  'id,name,location,country,country_code,country_name,ranking,ranking_type,ranking_value,currency,yearly_fee_min,yearly_fee_max,yearly_fee_display,tuition_fee,scholarship_info,courses,highlights,logo_url,status,is_featured';
+
+async function fetchAllUniversityRowsFromSupabase(): Promise<SupabaseRawUniversityRow[]> {
+  if (!isSupabaseConfigured()) {
+    throw new Error('Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
+  }
+
+  const client = getSupabase();
+  const rows: SupabaseRawUniversityRow[] = [];
+
+  for (let offset = 0; ; offset += SUPABASE_UNIVERSITY_PAGE_SIZE) {
+    const { data, error } = await client
+      .from('universities')
+      .select(SUPABASE_UNIVERSITY_COLUMNS)
+      .order('id', { ascending: true })
+      .range(offset, offset + SUPABASE_UNIVERSITY_PAGE_SIZE - 1);
+
+    if (error) {
+      throw new Error(`Failed to load Supabase universities at offset ${offset}: ${error.message}`);
+    }
+    if (!data) {
+      throw new Error(`Supabase returned no university page at offset ${offset}.`);
+    }
+
+    rows.push(...(data as SupabaseRawUniversityRow[]));
+    if (data.length < SUPABASE_UNIVERSITY_PAGE_SIZE) break;
+  }
+
+  return rows;
+}
+
+function mergeLiveUniversityRows(
+  featuredUniversities: University[],
+  rows: SupabaseRawUniversityRow[],
+  deletedIds: string[]
+): University[] {
+  const liveIds = new Set(rows.map((row) => String(row.id || '')).filter(Boolean));
+  const liveNames = new Set(rows.map((row) => String(row.name || '').toLowerCase().replace(/[^a-z0-9]/g, '')));
+  const liveCanonicalNames = new Set(
+    rows.map((row) => getCanonicalUniversityInstitutionKey(String(row.name || ''), (row as any).shortName))
+  );
+  const matchedFeatured = featuredUniversities.filter((university) => {
+    const normalizedName = university.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const canonicalName = getCanonicalUniversityInstitutionKey(university.name, university.shortName);
+    return (
+      liveIds.has(university.id) ||
+      liveNames.has(normalizedName) ||
+      (canonicalName !== '' && liveCanonicalNames.has(canonicalName))
+    );
+  });
+
+  return mergeFeaturedWithSupabaseUniversities(matchedFeatured, rows, deletedIds);
+}
 
 export const catalogService = {
   /**
@@ -2358,7 +2417,7 @@ export const catalogService = {
   ): Promise<University[]> {
     // 0. Instant In-Memory & sessionStorage Cache Check
     if (memoryCachedRawRows && memoryCachedRawRows.length > 0) {
-      return mergeFeaturedWithSupabaseUniversities(featuredUniversities, memoryCachedRawRows, deletedIds);
+      return mergeLiveUniversityRows(featuredUniversities, memoryCachedRawRows, deletedIds);
     }
 
     if (typeof window !== 'undefined' && typeof sessionStorage !== 'undefined') {
@@ -2366,7 +2425,7 @@ export const catalogService = {
         const winCache = (window as any).__UNIKHOJ_UNIVERSITIES_RAW_CACHE__;
         if (Array.isArray(winCache) && winCache.length > 0) {
           memoryCachedRawRows = winCache;
-          return mergeFeaturedWithSupabaseUniversities(featuredUniversities, winCache, deletedIds);
+          return mergeLiveUniversityRows(featuredUniversities, winCache, deletedIds);
         }
         const sessionRaw = sessionStorage.getItem(SUPABASE_RAW_SESSION_KEY);
         if (sessionRaw) {
@@ -2374,7 +2433,7 @@ export const catalogService = {
           if (Array.isArray(parsed) && parsed.length > 0) {
             memoryCachedRawRows = parsed;
             (window as any).__UNIKHOJ_UNIVERSITIES_RAW_CACHE__ = parsed;
-            return mergeFeaturedWithSupabaseUniversities(featuredUniversities, parsed, deletedIds);
+            return mergeLiveUniversityRows(featuredUniversities, parsed, deletedIds);
           }
         }
       } catch {
@@ -2386,6 +2445,7 @@ export const catalogService = {
     if (!inflightRawRowsPromise) {
       inflightRawRowsPromise = (async (): Promise<SupabaseRawUniversityRow[]> => {
         let rows: SupabaseRawUniversityRow[] = [];
+        let backendError: unknown;
 
         // 1. Primary: Fetch via backend Express proxy in a single batched request
         if (typeof fetch !== 'undefined') {
@@ -2393,54 +2453,43 @@ export const catalogService = {
             const res = await fetch('/api/supabase/universities');
             if (res.ok) {
               const payload = await res.json();
-              if (Array.isArray(payload?.universities) && payload.universities.length > 0) {
+              if (payload?.success === true && Array.isArray(payload?.universities)) {
                 rows = payload.universities;
+              } else {
+                backendError = new Error(payload?.error || 'Backend returned an invalid university catalog response.');
               }
+            } else {
+              backendError = new Error(`University API returned HTTP ${res.status}.`);
             }
-          } catch {
-            // Fallback below
+          } catch (error) {
+            backendError = error;
           }
         }
 
-        // 2. Fallback: @supabase/supabase-js client (extended country-isolated columns with graceful legacy fallback)
+        // Vercel serves the SPA without the Express proxy, so query the public catalog directly.
         if (rows.length === 0) {
-          const client = getSupabase();
-          if (client) {
-            try {
-              const extCols =
-                'id,name,location,country,country_code,country_name,ranking,ranking_type,ranking_value,currency,yearly_fee_min,yearly_fee_max,yearly_fee_display,tuition_fee,scholarship_info,courses,highlights,logo_url,status,is_featured';
-              const firstRes = await client
-                .from('universities')
-                .select(extCols)
-                .limit(2000);
-              let data: any[] | null = firstRes.data as any[] | null;
-              let error = firstRes.error;
-              if (error) {
-                const legacy = await client
-                  .from('universities')
-                  .select('id,name,location,country,ranking,tuition_fee,scholarship_info,courses,highlights,logo_url')
-                  .limit(2000);
-                data = legacy.data as any[] | null;
-                error = legacy.error;
-              }
-              if (!error && Array.isArray(data) && data.length > 0) {
-                rows = data as SupabaseRawUniversityRow[];
-              }
-            } catch {
-              // ignore
-            }
+          try {
+            rows = await fetchAllUniversityRowsFromSupabase();
+          } catch (error) {
+            console.error('[Supabase] Unable to load the live university catalog.', {
+              backendError: backendError instanceof Error ? backendError.message : backendError,
+              supabaseError: error instanceof Error ? error.message : error
+            });
+            throw error;
           }
         }
 
-        if (rows.length > 0) {
-          memoryCachedRawRows = rows;
-          if (typeof window !== 'undefined') {
-            (window as any).__UNIKHOJ_UNIVERSITIES_RAW_CACHE__ = rows;
-            try {
-              sessionStorage.setItem(SUPABASE_RAW_SESSION_KEY, JSON.stringify(rows));
-            } catch {
-              // Ignore storage quota warning
-            }
+        if (rows.length === 0) {
+          throw new Error('Supabase returned an empty university catalog.');
+        }
+
+        memoryCachedRawRows = rows;
+        if (typeof window !== 'undefined') {
+          (window as any).__UNIKHOJ_UNIVERSITIES_RAW_CACHE__ = rows;
+          try {
+            sessionStorage.setItem(SUPABASE_RAW_SESSION_KEY, JSON.stringify(rows));
+          } catch {
+            // Ignore storage quota warning
           }
         }
 
@@ -2451,16 +2500,15 @@ export const catalogService = {
     }
 
     const rawRows = await inflightRawRowsPromise;
-    return mergeFeaturedWithSupabaseUniversities(featuredUniversities, rawRows, deletedIds);
+    return mergeLiveUniversityRows(featuredUniversities, rawRows, deletedIds);
   },
 
   /**
-   * Fetches a server-side paginated & filtered slice of universities (10-20 per page, default 15)
-   * with multi-tier API caching and single-flight request deduplication.
+   * Uses the server-side paginated endpoint when available, otherwise paginates the complete
+   * Supabase catalog in the browser (Vercel's static deployment has no Express API routes).
    */
   async fetchPaginatedUniversities(
-    params: UniversityPaginationParams,
-    fallbackCatalog: University[] = []
+    params: UniversityPaginationParams
   ): Promise<PaginatedUniversitiesResult> {
     const query = new URLSearchParams();
     query.set('page', String(params.page || 1));
@@ -2479,6 +2527,7 @@ export const catalogService = {
     return fetchWithCacheAndDedup(
       cacheKey,
       async (signal) => {
+        let backendError: unknown;
         if (typeof fetch !== 'undefined') {
           try {
             const res = await fetch(`/api/universities/paginated?${query.toString()}`, { signal });
@@ -2494,12 +2543,25 @@ export const catalogService = {
                   hasMore: data.hasMore
                 };
               }
+              backendError = new Error('University API returned an invalid paginated response.');
+            } else {
+              backendError = new Error(`University API returned HTTP ${res.status}.`);
             }
-          } catch {
-            // Fallback to local pagination below
+          } catch (error) {
+            backendError = error;
           }
         }
-        return paginateAndFilterUniversities(fallbackCatalog, params);
+
+        try {
+          const liveCatalog = await catalogService.fetchLiveSupabaseUniversities([], []);
+          return paginateAndFilterUniversities(liveCatalog, params);
+        } catch (error) {
+          console.error('[Supabase] Unable to load paginated live universities.', {
+            backendError: backendError instanceof Error ? backendError.message : backendError,
+            supabaseError: error instanceof Error ? error.message : error
+          });
+          throw error;
+        }
       },
       { ttlMs: 15 * 60 * 1000, staleWhileRevalidate: true, persistSession: true }
     );
@@ -2534,45 +2596,16 @@ export const catalogService = {
     );
   },
 
-  async fetchUniversities(): Promise<University[] | null> {
+  async fetchUniversities(): Promise<University[]> {
     if (memoryCachedRawRows && memoryCachedRawRows.length > 0) {
       return memoryCachedRawRows as any[];
     }
-    if (typeof fetch !== 'undefined') {
-      try {
-        const res = await fetch('/api/supabase/universities');
-        if (res.ok) {
-          const payload = await res.json();
-          if (Array.isArray(payload?.universities) && payload.universities.length > 0) {
-            memoryCachedRawRows = payload.universities;
-            return payload.universities as any[];
-          }
-        }
-      } catch {
-        // fallback below
-      }
+    const rows = await fetchAllUniversityRowsFromSupabase();
+    if (rows.length === 0) {
+      throw new Error('Supabase returned an empty university catalog.');
     }
-
-    const client = getSupabase();
-    if (!client) {
-      const custom = localStorage.getItem(BACKUP_KEYS.CUSTOM_UNIVERSITIES);
-      return custom ? JSON.parse(custom) : null;
-    }
-
-    try {
-      const { data, error } = await client
-        .from('universities')
-        .select('id,name,location,country,ranking,tuition_fee,scholarship_info,courses,highlights,logo_url')
-        .limit(1500);
-      if (error || !data || data.length === 0) {
-        const custom = localStorage.getItem(BACKUP_KEYS.CUSTOM_UNIVERSITIES);
-        return custom ? JSON.parse(custom) : null;
-      }
-      return data as any[];
-    } catch {
-      const custom = localStorage.getItem(BACKUP_KEYS.CUSTOM_UNIVERSITIES);
-      return custom ? JSON.parse(custom) : null;
-    }
+    memoryCachedRawRows = rows;
+    return rows as University[];
   },
 
   invalidateUniversityCaches(): void {

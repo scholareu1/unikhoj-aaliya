@@ -1,24 +1,7 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
-// Browser-safe Supabase credentials strictly from environment variables (no hardcoded fallbacks)
-const envObj =
-  (typeof import.meta !== 'undefined' && (import.meta as any).env) ||
-  (typeof process !== 'undefined' ? process.env : {}) ||
-  {};
-
-export const SUPABASE_URL: string = String(
-  envObj.VITE_SUPABASE_URL ||
-    envObj.NEXT_PUBLIC_SUPABASE_URL ||
-    envObj.SUPABASE_URL ||
-    ''
-).trim();
-
-export const SUPABASE_KEY: string = String(
-  envObj.VITE_SUPABASE_ANON_KEY ||
-    envObj.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    envObj.SUPABASE_ANON_KEY ||
-    ''
-).trim();
+export const SUPABASE_URL = (import.meta.env?.VITE_SUPABASE_URL || '').trim();
+export const SUPABASE_KEY = (import.meta.env?.VITE_SUPABASE_ANON_KEY || '').trim();
 
 export const CUSTOM_SMTP_SENDER = 'noreply@meraj.com.np';
 export const CUSTOM_SMTP_HOST = 'smtp.sendgrid.net';
@@ -36,8 +19,12 @@ export const isSupabaseConfigured = (): boolean => {
 };
 
 if (!isSupabaseConfigured()) {
-  console.warn(
-    '[Supabase] Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY. Configure environment variables to enable cloud sync.'
+  const missingVariables = [
+    !SUPABASE_URL ? 'VITE_SUPABASE_URL' : '',
+    !SUPABASE_KEY || SUPABASE_KEY.startsWith('sb_secret_') ? 'VITE_SUPABASE_ANON_KEY' : ''
+  ].filter(Boolean);
+  console.error(
+    `[Supabase] Invalid browser configuration (${missingVariables.join(', ') || 'VITE_SUPABASE_URL must be an HTTPS URL'}). Set the VITE_ variables in the local .env and Vercel project settings.`
   );
 }
 
